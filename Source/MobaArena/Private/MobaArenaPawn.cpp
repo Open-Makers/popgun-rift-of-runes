@@ -17,28 +17,18 @@
 
 namespace
 {
-	struct FAbilityClientSpec
-	{
-		float RangeCm;
-		float AoeRadiusCm;
-		float ManaCost;
-		FLinearColor Color;
-	};
-
-	const FAbilityClientSpec AbilitySpecs[4] = {
-		{ 1400.f, 350.f, 45.f,  FLinearColor(0.24f, 0.85f, 1.f) },
-		{ 1000.f, 500.f, 80.f,  FLinearColor(0.95f, 0.78f, 0.22f) },
-		{ 900.f,  150.f, 60.f,  FLinearColor(0.68f, 0.36f, 1.f) },
-		{ 1600.f, 650.f, 120.f, FLinearColor(1.f,   0.34f, 0.18f) },
+	// Cosmetic UI colors per ability slot (all gameplay stats come from FMobaServerRules).
+	const FLinearColor AbilitySlotColors[4] = {
+		FLinearColor(0.24f, 0.85f, 1.f),
+		FLinearColor(0.95f, 0.78f, 0.22f),
+		FLinearColor(0.68f, 0.36f, 1.f),
+		FLinearColor(1.f,   0.34f, 0.18f),
 	};
 
 	constexpr float MinArmLengthCm = 1300.0f;
 	constexpr float MaxArmLengthCm = 19500.0f;
 	constexpr float MapClampCm = 5400.0f;
-	constexpr float AttackMoveRangeCm = 750.0f;
 	constexpr float AttackMoveSnapRadiusCm = 280.0f;
-	constexpr float AutoAttackStandRangeCm = 580.0f;
-	constexpr float AutoAttackStopDistCm = 560.0f;
 	constexpr int32 MobaStatusStunned = 1 << 0;
 	constexpr int32 MobaStatusCasting = 1 << 2;
 	constexpr int32 MobaStatusDead = 1 << 4;
@@ -341,9 +331,9 @@ void AMobaArenaPawn::HandleKeyboardAndMouseInput(float DeltaSeconds, bool bAppFo
 	const FKey ShopKeys[4] = { EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four };
 	for (int32 i = 0; i < 4; ++i)
 	{
-		if (WasJustPressed(PC, ShopKeys[i], bWasShopKeyDown[i]) && bShopOpen)
+		if (WasJustPressed(PC, ShopKeys[i], bWasShopKeyDown[i]) && bShopOpen && GM->GetServerRules().IsReady())
 		{
-			if (UPopgunClientComponent* C = GM->GetPopgunClient()) { C->SendMobaBuyItem(i + 1); }
+			if (UPopgunClientComponent* C = GM->GetPopgunClient()) { C->SendMobaBuyItem(GM->GetServerRules().Items[i].Id); }
 		}
 	}
 
@@ -492,10 +482,13 @@ bool AMobaArenaPawn::CanUseAbility(const AMobaArenaGameMode* GM, int32 SlotIndex
 		if (Hud.WinnerTeam != 0 || Hud.RespawnTimerSecs > 0.01f
 			|| (Hud.StatusFlags & MobaStatusDead) != 0 || Cds[SlotIndex] > 0.01f) { return false; }
 	}
+	const FMobaServerRules& Rules = GM->GetServerRules();
+	if (!Rules.IsReady()) { return false; }
+
 	if (UPopgunClientComponent* C = GM->GetPopgunClient())
 	{
 		FPopgunEntity E;
-		if (C->TryGetLocalEntity(E) && (!E.bAlive || E.Shield + 0.5f < AbilitySpecs[SlotIndex].ManaCost)) { return false; }
+		if (C->TryGetLocalEntity(E) && (!E.bAlive || E.Shield + 0.5f < Rules.Abilities[SlotIndex].ManaCost)) { return false; }
 	}
 	return true;
 }
@@ -504,19 +497,20 @@ void AMobaArenaPawn::CastAbilityAtCursor(int32 SlotIndex)
 {
 	FVector TargetCm, HeroPos = FocusPointCm;
 	AMobaArenaGameMode* GM = GetMobaGameMode(this);
-	if (SlotIndex < 0 || SlotIndex >= 4 || !GM || !TryGetCursorGroundCm(TargetCm) || !GM->GetLocalHeroPositionCm(HeroPos))
+	if (SlotIndex < 0 || SlotIndex >= 4 || !GM || !GM->GetServerRules().IsReady()
+		|| !TryGetCursorGroundCm(TargetCm) || !GM->GetLocalHeroPositionCm(HeroPos))
 	{
 		ArmedAbilitySlot = INDEX_NONE; return;
 	}
-	const FAbilityClientSpec& Spec = AbilitySpecs[SlotIndex];
-	const FVector ClampedCm = AMobaTargetingActor::ClampTargetToRange(HeroPos, TargetCm, Spec.RangeCm);
+	const FMobaAbilityRule& Ability = GM->GetServerRules().Abilities[SlotIndex];
+	const FVector ClampedCm = AMobaTargetingActor::ClampTargetToRange(HeroPos, TargetCm, Ability.RangeCm);
 	if (UPopgunClientComponent* C = GM->GetPopgunClient())
 	{
 		C->SendMobaCastAbility(SlotIndex, ClampedCm);
 		FPopgunMobaHud Hud; FPopgunEntity Ent;
 		const int32 Block = MobaStatusDead | MobaStatusStunned | MobaStatusCasting;
 		const bool bHudOk = !GM->GetMobaHudData(Hud) || ((Hud.StatusFlags & Block) == 0 && CanUseAbility(GM, SlotIndex));
-		const bool bEntOk = !C->TryGetLocalEntity(Ent) || (Ent.bAlive && (Ent.Weapon & Block) == 0 && Ent.Shield + 0.5f >= Spec.ManaCost);
+		const bool bEntOk = !C->TryGetLocalEntity(Ent) || (Ent.bAlive && (Ent.Weapon & Block) == 0 && Ent.Shield + 0.5f >= Ability.ManaCost);
 		if (bHudOk && bEntOk) { GM->SpawnAbilityCastVfx(SlotIndex, ClampedCm); }
 	}
 	ArmedAbilitySlot = INDEX_NONE;
@@ -539,7 +533,10 @@ void AMobaArenaPawn::ExecuteAttackMoveAtCursor(const FVector& CursorWorldCm)
 	AMobaArenaGameMode* GM = GetMobaGameMode(this);
 	UPopgunClientComponent* C = GM ? GM->GetPopgunClient() : nullptr;
 	FVector HeroPos = FocusPointCm;
-	if (!GM || !C || !GM->GetLocalHeroPositionCm(HeroPos)) { return; }
+	if (!GM || !C || !GM->GetServerRules().IsReady() || !GM->GetLocalHeroPositionCm(HeroPos)) { return; }
+	const float HeroAttackRangeCm = GM->GetServerRules().HeroAttackRangeCm;
+	const float AutoAttackStandRangeCm = HeroAttackRangeCm * 0.90f;
+	const float AutoAttackStopDistCm = HeroAttackRangeCm * 0.86f;
 
 	FPopgunMobaHud Hud; FPopgunEntity LocalEnt;
 	int32 LocalTeam = GM->GetMobaHudData(Hud) ? Hud.LocalTeam : 0;
@@ -595,11 +592,17 @@ void AMobaArenaPawn::UpdateTargetingReticle()
 	TargetingReticle->UpdateHeroSpotlight(bSpaceHeld && bHasHero && !bDead, HeroPos);
 
 	const int32 Slot = GetArmedAbilitySlot();
-	if ((bAttackMoveArmed || (Slot >= 0 && Slot < 4)) && bHasHero && !bDead)
+	const FMobaServerRules& Rules = GM->GetServerRules();
+	if (Rules.IsReady() && (bAttackMoveArmed || (Slot >= 0 && Slot < 4)) && bHasHero && !bDead)
 	{
 		FVector Cur = HeroPos; TryGetCursorGroundCm(Cur);
-		if (bAttackMoveArmed) { TargetingReticle->UpdateReticle(true, HeroPos, Cur, AttackMoveRangeCm, 95.f, FLinearColor(1.f, 0.25f, 0.18f)); }
-		else { TargetingReticle->UpdateReticle(true, HeroPos, Cur, AbilitySpecs[Slot].RangeCm, AbilitySpecs[Slot].AoeRadiusCm, AbilitySpecs[Slot].Color); }
+		if (bAttackMoveArmed) { TargetingReticle->UpdateReticle(true, HeroPos, Cur, Rules.HeroAttackRangeCm, 95.f, FLinearColor(1.f, 0.25f, 0.18f)); }
+		else
+		{
+			const FMobaAbilityRule& Ability = Rules.Abilities[Slot];
+			const float ReticleAoeCm = FMath::Max(Ability.AoeRadiusCm, 120.f);
+			TargetingReticle->UpdateReticle(true, HeroPos, Cur, Ability.RangeCm, ReticleAoeCm, AbilitySlotColors[Slot]);
+		}
 	}
 	else { TargetingReticle->UpdateReticle(false, Z, Z, 100.f, 100.f, FLinearColor::White); }
 }

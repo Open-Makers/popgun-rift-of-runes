@@ -23,6 +23,7 @@ public:
 	virtual void Tick(float DeltaSeconds) override;
 
 	void Configure(int32 InUnitKind, int32 InTeam, bool bInIsLocal);
+	void SetTowerDangerRadiusCm(float RadiusCm);
 	void ApplySnapshot(const FPopgunEntity& Entity, const FVector& TargetLocationCm, bool bSnapImmediate);
 	void TriggerActionPulse(const FLinearColor& PulseColor);
 	void SetFogDimmed(bool bInDimmed);

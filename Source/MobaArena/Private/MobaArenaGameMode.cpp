@@ -24,18 +24,6 @@ namespace
 {
 	constexpr int32 MobaFlagTowerAggro = 8;
 
-	float GetVisionRadiusMeters(EPopgunMobaUnitKind Kind)
-	{
-		switch (Kind)
-		{
-		case EPopgunMobaUnitKind::Hero:   return 18.0f;
-		case EPopgunMobaUnitKind::Tower:  return 16.0f;
-		case EPopgunMobaUnitKind::Minion: return 10.0f;
-		case EPopgunMobaUnitKind::Core:   return 18.0f;
-		default:                          return 10.0f;
-		}
-	}
-
 	FLinearColor GetAbilityColor(int32 Slot)
 	{
 		switch (Slot)
@@ -47,18 +35,15 @@ namespace
 		default: return FLinearColor::White;
 		}
 	}
+}
 
-	float GetAbilityRadiusCm(int32 Slot)
+const FMobaServerRules& AMobaArenaGameMode::GetServerRules() const
+{
+	if (const FMobaServerRules* Override = FMobaServerRules::GetTestOverride())
 	{
-		switch (Slot)
-		{
-		case 0: return 350.0f;
-		case 1: return 500.0f;
-		case 2: return 160.0f;
-		case 3: return 650.0f;
-		default: return 220.0f;
-		}
+		return *Override;
 	}
+	return ServerRules;
 }
 
 AMobaArenaGameMode::AMobaArenaGameMode()
@@ -468,6 +453,7 @@ void AMobaArenaGameMode::DisconnectFromServer()
 	LastMatchEpoch = -1;
 	MatchElapsedSeconds = 0.0f;
 	bHasLatestHud = false;
+	ServerRules.Reset();
 	ConnectionErrorTitle.Empty();
 	ConnectionErrorDetail.Empty();
 
@@ -559,13 +545,20 @@ void AMobaArenaGameMode::SpawnAttackMoveVfx(const FVector& TargetWorldCm)
 
 void AMobaArenaGameMode::SpawnAbilityCastVfx(int32 AbilitySlot, const FVector& TargetWorldCm)
 {
+	const FMobaServerRules& Rules = GetServerRules();
+	if (!Rules.IsReady() || AbilitySlot < 0 || AbilitySlot >= FMobaServerRules::NumAbilities)
+	{
+		return;
+	}
 	if (UWorld* World = GetWorld())
 	{
 		FActorSpawnParameters Params;
 		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 		if (AMobaVfxActor* Vfx = World->SpawnActor<AMobaVfxActor>(AMobaVfxActor::StaticClass(), TargetWorldCm, FRotator::ZeroRotator, Params))
 		{
-			Vfx->InitSpellBurst(TargetWorldCm, GetAbilityRadiusCm(AbilitySlot), GetAbilityColor(AbilitySlot), 0.55f);
+			// 0-AoE abilities (e.g. blink) still get a subtle cosmetic burst ring at the landing point.
+			const float VfxRadiusCm = FMath::Max(Rules.Abilities[AbilitySlot].AoeRadiusCm, 160.0f);
+			Vfx->InitSpellBurst(TargetWorldCm, VfxRadiusCm, GetAbilityColor(AbilitySlot), 0.55f);
 		}
 	}
 }
@@ -621,6 +614,8 @@ void AMobaArenaGameMode::Tick(float DeltaSeconds)
 	if (bConnected && !bWasConnected)
 	{
 		bWasConnected = true;
+		ConnectedAtSeconds = FPlatformTime::Seconds();
+		ServerRules.Reset();
 		MatchElapsedSeconds = 0.0f;
 		if (!bBotsConfiguredForSession)
 		{
@@ -635,6 +630,7 @@ void AMobaArenaGameMode::Tick(float DeltaSeconds)
 		LastMatchEpoch = -1;
 		MatchElapsedSeconds = 0.0f;
 		bHasLatestHud = false;
+		ServerRules.Reset();
 		LatestEntities.Reset();
 		FriendlyVisionSources.Reset();
 		VisibleEntityIds.Reset();
@@ -653,6 +649,38 @@ void AMobaArenaGameMode::Tick(float DeltaSeconds)
 
 	if (bConnected)
 	{
+		if (!ServerRules.IsReady() && !FMobaServerRules::GetTestOverride())
+		{
+			const EMobaRulesState RulesState = ServerRules.PollFromClient(
+				*PopgunClient,
+				FPlatformTime::Seconds() - ConnectedAtSeconds);
+			if (RulesState == EMobaRulesState::Failed)
+			{
+				const FString Detail = ServerRules.GetFailureReason();
+				bWasConnected = false;
+				bPendingConnect = false;
+				bBotsConfiguredForSession = false;
+				LastMatchEpoch = -1;
+				MatchElapsedSeconds = 0.0f;
+				bHasLatestHud = false;
+				PopgunClient->Disconnect();
+				WipeUnitActors();
+				ConnectionErrorTitle = TEXT("Server Rules Unavailable");
+				ConnectionErrorDetail = Detail;
+				if (!bMenuOpen)
+				{
+					OpenMenu();
+				}
+				TickScreenshotCapture(DeltaSeconds);
+				return;
+			}
+			if (RulesState != EMobaRulesState::Ready)
+			{
+				TickScreenshotCapture(DeltaSeconds);
+				return;
+			}
+		}
+
 		bHasLatestHud = PopgunClient->GetMobaHud(LatestHud);
 		if (bHasLatestHud && LastMatchEpoch >= 0 && LatestHud.MatchEpoch != LastMatchEpoch)
 		{
@@ -720,6 +748,11 @@ void AMobaArenaGameMode::ReconcileEntities(float DeltaSeconds)
 			if (Unit)
 			{
 				Unit->Configure(static_cast<int32>(Kind), E.Team, E.bIsOwn);
+				if (Kind == EPopgunMobaUnitKind::Tower)
+				{
+					const FMobaServerRules& Rules = GetServerRules();
+					Unit->SetTowerDangerRadiusCm(Rules.IsReady() ? Rules.TowerRangeCm : 0.0f);
+				}
 				UnitActors.Add(E.Id, Unit);
 				bNewActor = true;
 			}
@@ -797,6 +830,12 @@ void AMobaArenaGameMode::ComputeFogOfWar(const TArray<FPopgunEntity>& Entities, 
 	VisibleEntityIds.Reset();
 	FriendlyVisionSources.Reset();
 
+	const FMobaServerRules& Rules = GetServerRules();
+	if (!Rules.IsReady())
+	{
+		return;
+	}
+
 	TArray<FMobaVisionCircle> MapVisionCircles;
 	MapVisionCircles.Reserve(Entities.Num());
 	FriendlyVisionSources.Reserve(Entities.Num());
@@ -806,7 +845,7 @@ void AMobaArenaGameMode::ComputeFogOfWar(const TArray<FPopgunEntity>& Entities, 
 		if (E.bAlive && E.Hp > 0.0f && E.Team == LocalTeam)
 		{
 			const EPopgunMobaUnitKind Kind = UPopgunClientComponent::UnpackMobaUnitKind(E.Character);
-			const float RadiusM = GetVisionRadiusMeters(Kind);
+			const float RadiusM = Rules.GetVisionRadiusMeters(Kind);
 			const float SimX = static_cast<float>(E.RawServerPositionM.X);
 			const float SimZ = static_cast<float>(E.RawServerPositionM.Z);
 			FriendlyVisionSources.Add(FVector(SimX, SimZ, RadiusM));
@@ -858,6 +897,15 @@ void AMobaArenaGameMode::UpdateTowerAggroBeams(const TArray<FPopgunEntity>& Enti
 		return;
 	}
 
+	const FMobaServerRules& Rules = GetServerRules();
+	if (!Rules.IsReady())
+	{
+		return;
+	}
+
+	// Match authoritative server tower_range + hero radius / interpolation slack.
+	const float MaxBeamDistCm = Rules.TowerRangeCm + 150.0f;
+
 	for (const FPopgunEntity& Target : Entities)
 	{
 		if (!Target.bAlive || (Target.Weapon & MobaFlagTowerAggro) == 0 || !VisibleEntityIds.Contains(Target.Id))
@@ -865,9 +913,8 @@ void AMobaArenaGameMode::UpdateTowerAggroBeams(const TArray<FPopgunEntity>& Enti
 			continue;
 		}
 
-		// Match authoritative tower attack range (12.0m + 0.6m hero radius = 1260cm, plus interpolation slack)
 		const AMobaUnitActor* BestTower = nullptr;
-		float BestDistSq = 1350.0f * 1350.0f;
+		float BestDistSq = MaxBeamDistCm * MaxBeamDistCm;
 		for (const FPopgunEntity& Cand : Entities)
 		{
 			if (!Cand.bAlive || Cand.Team == Target.Team)

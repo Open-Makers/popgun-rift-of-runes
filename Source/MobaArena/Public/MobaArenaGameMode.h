@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/GameModeBase.h"
 #include "MobaArenaCli.h"
+#include "MobaArenaServerRules.h"
 #include "PopgunTypes.h"
 #include "MobaArenaGameMode.generated.h"
 
@@ -27,6 +28,7 @@ public:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	UPopgunClientComponent* GetPopgunClient() const { return PopgunClient; }
+	const FMobaServerRules& GetServerRules() const;
 	const TArray<FPopgunEntity>& GetLatestEntities() const { return LatestEntities; }
 	const TArray<FVector>& GetFriendlyVisionSources() const { return FriendlyVisionSources; }
 	float GetMatchElapsedSeconds() const { return MatchElapsedSeconds; }
@@ -83,6 +85,8 @@ private:
 	FPopgunMobaHud LatestHud;
 	bool bHasLatestHud = false;
 
+	FMobaServerRules ServerRules;
+	double ConnectedAtSeconds = 0.0;
 	FMobaArenaLaunchConfig LaunchConfig;
 	int32 LastMatchEpoch = -1;
 	float MatchElapsedSeconds = 0.0f;

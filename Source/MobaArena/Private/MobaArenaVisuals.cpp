@@ -13,7 +13,6 @@ namespace
 {
 	constexpr int32 KindHero = 0, KindMinion = 1, KindTower = 2, KindCore = 3;
 	constexpr int32 FlagStunned = 1, FlagDead = 16;
-	constexpr float TowerDangerCm = 1350.0f;
 
 	using FV = FVector;
 	using FR = FRotator;
@@ -226,8 +225,12 @@ void AMobaUnitActor::BuildTowerVisuals()
 	const FC Danger = Team == 1 ? FC(0.22f, 0.82f, 1.0f, 0.55f) : FC(1.0f, 0.22f, 0.16f, 0.62f);
 	const FR Z = FR::ZeroRotator;
 
-	// Dashed danger ring (Z=24, SortPriority=3, 1350 cm) + base team ring (Z=25, SortPriority=4)
-	DangerRingComp = AddDecal(VisualRoot, RingTex(256, 0.945f, 0.985f, 48, 0.03f), Danger, FV(0, 0, 24), Z, FV(TowerDangerCm / 50.0f, TowerDangerCm / 50.0f, 1), 3);
+	// Dashed danger ring (Z=24, SortPriority=3) scaled from authoritative server tower_range; hidden until configured.
+	DangerRingComp = AddDecal(VisualRoot, RingTex(256, 0.945f, 0.985f, 48, 0.03f), Danger, FV(0, 0, 24), Z, FV(1.0f, 1.0f, 1), 3);
+	if (DangerRingComp)
+	{
+		DangerRingComp->SetVisibility(false);
+	}
 	AddDecal(VisualRoot, RingTex(256, 0.84f, 0.97f), FC(Acc.R, Acc.G, Acc.B, 0.82f), FV(0, 0, 25), Z, FV(4.1f, 4.1f, 1), 4);
 	AddPart(VisualRoot, CylinderMesh, Obs, FV(0, 0, 34), Z, FV(3.4f, 3.4f, 0.68f), true);
 	AddPart(VisualRoot, CylinderMesh, Slate, FV(0, 0, 84), Z, FV(2.55f, 2.55f, 0.52f));
@@ -252,6 +255,24 @@ void AMobaUnitActor::BuildTowerVisuals()
 	if (ColoredParts.Num() > 0) { AccentMid = ColoredParts.Last().Mid; AccentBaseColor = Cry; }
 	AddPart(Orb, ConeMesh, Cry * 0.92f, FV(0, 0, -42), FR(180, 0, 0), FV(0.72f, 0.72f, 0.85f));
 	CrystalGlowComp = AddDecal(Orb, GlowTex(), FC(Cry.R, Cry.G, Cry.B, 0.90f), FV::ZeroVector, Z, FV(2.8f, 2.8f, 1), 7);
+}
+
+void AMobaUnitActor::SetTowerDangerRadiusCm(float RadiusCm)
+{
+	if (!DangerRingComp)
+	{
+		return;
+	}
+	if (RadiusCm > 0.0f)
+	{
+		const float Scale = RadiusCm / 50.0f;
+		DangerRingComp->SetRelativeScale3D(FV(Scale, Scale, 1.0f));
+		DangerRingComp->SetVisibility(true);
+	}
+	else
+	{
+		DangerRingComp->SetVisibility(false);
+	}
 }
 
 void AMobaUnitActor::BuildCoreVisuals()

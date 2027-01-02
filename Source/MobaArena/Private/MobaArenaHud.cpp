@@ -37,37 +37,34 @@ namespace
 	const FLinearColor ColTextPrimary = FLinearColor::FromSRGBColor(FColor(244, 248, 255, 255));
 	const FLinearColor ColTextMuted = FLinearColor::FromSRGBColor(FColor(168, 186, 214, 255));
 
-	struct FShopItemDesc
+	// Cosmetic presentation metadata only — authoritative item IDs, costs and stats come from FMobaServerRules.
+	struct FShopItemStyle
 	{
-		int32 Id;
 		const TCHAR* Name;
-		int32 Cost;
-		const TCHAR* Stats;
 		FLinearColor Accent;
 	};
 
-	const FShopItemDesc ShopItems[4] = {
-		{ 1, TEXT("Windstrider Boots"), 300, TEXT("+1.2 Move Speed"),   FLinearColor(0.28f, 0.90f, 0.82f) },
-		{ 2, TEXT("Runic Tome"),        400, TEXT("+18 Attack Damage"), FLinearColor(0.96f, 0.74f, 0.28f) },
-		{ 3, TEXT("Vitality Ruby"),     350, TEXT("+180 Max Health"),   FLinearColor(0.98f, 0.34f, 0.30f) },
-		{ 4, TEXT("Mana Sapphire"),     300, TEXT("+140 Max Mana"),     FLinearColor(0.24f, 0.74f, 1.0f)  },
+	const FShopItemStyle ShopItemStyles[4] = {
+		{ TEXT("Iron Blade"),    FLinearColor(0.96f, 0.74f, 0.28f) },
+		{ TEXT("Swift Boots"),   FLinearColor(0.28f, 0.90f, 0.82f) },
+		{ TEXT("Sapphire Tome"), FLinearColor(0.24f, 0.74f, 1.0f)  },
+		{ TEXT("Aegis Bulwark"), FLinearColor(0.98f, 0.34f, 0.30f) },
 	};
 
+	// Cosmetic UI labels per ability slot — authoritative mana costs and cooldowns come from FMobaServerRules.
 	struct FAbilityHudDesc
 	{
 		const TCHAR* Key;
 		const TCHAR* ShortName;
 		const TCHAR* FullName;
-		int32 ManaCost;
-		float MaxCooldown;
 		FLinearColor Color;
 	};
 
 	const FAbilityHudDesc AbilityHudDescs[4] = {
-		{ TEXT("Q"), TEXT("Bolt"),   TEXT("Arcane Bolt"),   45,  4.0f,  FLinearColor(0.22f, 0.84f, 1.0f) },
-		{ TEXT("W"), TEXT("Wave"),   TEXT("Shockwave"),     80,  8.0f,  FLinearColor(0.96f, 0.78f, 0.22f) },
-		{ TEXT("E"), TEXT("Blink"),  TEXT("Phase Step"),    60,  7.0f,  FLinearColor(0.70f, 0.38f, 1.0f) },
-		{ TEXT("R"), TEXT("Meteor"), TEXT("Astral Meteor"), 120, 18.0f, FLinearColor(1.0f,  0.34f, 0.18f) },
+		{ TEXT("Q"), TEXT("Bolt"),   TEXT("Arcane Bolt"),   FLinearColor(0.22f, 0.84f, 1.0f) },
+		{ TEXT("W"), TEXT("Wave"),   TEXT("Shockwave"),     FLinearColor(0.96f, 0.78f, 0.22f) },
+		{ TEXT("E"), TEXT("Blink"),  TEXT("Phase Step"),    FLinearColor(0.70f, 0.38f, 1.0f) },
+		{ TEXT("R"), TEXT("Meteor"), TEXT("Astral Meteor"), FLinearColor(1.0f,  0.34f, 0.18f) },
 	};
 
 	FVector2D SimToMinimapUv(float SimX, float SimZ)
@@ -168,11 +165,17 @@ bool AMobaArenaHud::TryMinimapScreenToWorldCm(const FVector2D& ScreenPos, FVecto
 
 bool AMobaArenaHud::TryShopScreenToItemId(const FVector2D& ScreenPos, int32& OutItemId) const
 {
-	for (int32 i = 0; i < 4; ++i)
+	const AMobaArenaGameMode* GM = GetWorld() ? Cast<AMobaArenaGameMode>(GetWorld()->GetAuthGameMode()) : nullptr;
+	if (!GM || !GM->GetServerRules().IsReady())
+	{
+		return false;
+	}
+	const FMobaServerRules& Rules = GM->GetServerRules();
+	for (int32 i = 0; i < FMobaServerRules::NumItems; ++i)
 	{
 		if (ShopItemRects[i].bIsValid && ShopItemRects[i].IsInside(ScreenPos))
 		{
-			OutItemId = ShopItems[i].Id;
+			OutItemId = Rules.Items[i].Id;
 			return true;
 		}
 	}
@@ -791,13 +794,16 @@ void AMobaArenaHud::DrawChampionActionBar(const AMobaArenaGameMode* GM, const AM
 	const float SlotStep = 86.0f;
 	const float SlotY = Y + 11.0f;
 
+	const bool bHasRules = GM && GM->GetServerRules().IsReady();
 	for (int32 i = 0; i < 4; ++i)
 	{
 		const float Sx = CenterStartX + static_cast<float>(i) * SlotStep;
 		AbilitySlotRects[i] = FBox2D(FVector2D(Sx, SlotY), FVector2D(Sx + SlotSize, SlotY + SlotSize));
 
 		const bool bOnCd = Cooldowns[i] > 0.05f;
-		const bool bNoMana = !bOnCd && CurMp < static_cast<float>(AbilityHudDescs[i].ManaCost);
+		const float ManaCost = bHasRules ? GM->GetServerRules().Abilities[i].ManaCost : 0.0f;
+		const float MaxCooldown = bHasRules ? GM->GetServerRules().Abilities[i].CooldownSecs : 1.0f;
+		const bool bNoMana = bHasRules && !bOnCd && CurMp < ManaCost;
 		const bool bArmed = (ArmedSlot == i);
 
 		if (bArmed)
@@ -818,7 +824,9 @@ void AMobaArenaHud::DrawChampionActionBar(const AMobaArenaGameMode* GM, const AM
 
 		if (bOnCd)
 		{
-			const float CdFrac = FMath::Clamp(Cooldowns[i] / FMath::Max(0.1f, AbilityHudDescs[i].MaxCooldown), 0.0f, 1.0f);
+			const float CdFrac = bHasRules
+				? FMath::Clamp(Cooldowns[i] / FMath::Max(0.1f, MaxCooldown), 0.0f, 1.0f)
+				: 1.0f;
 			DrawRadialCooldownOverlay(Sx, SlotY, SlotSize, SlotSize, CdFrac);
 			const FString CdStr = (Cooldowns[i] < 10.0f)
 				? FString::Printf(TEXT("%.1f"), Cooldowns[i])
@@ -835,7 +843,10 @@ void AMobaArenaHud::DrawChampionActionBar(const AMobaArenaGameMode* GM, const AM
 		DrawShadowedText(AbilityHudDescs[i].Key, Sx + 10.5f, SlotY + 3.0f, ColTextPrimary, 0.68f, true);
 
 		// Bottom-right mana cost
-		DrawShadowedText(FString::FromInt(AbilityHudDescs[i].ManaCost), Sx + SlotSize - 11.0f, SlotY + SlotSize - 15.0f, FLinearColor(0.45f, 0.85f, 1.0f), 0.64f, true);
+		if (bHasRules)
+		{
+			DrawShadowedText(FString::FromInt(FMath::RoundToInt(ManaCost)), Sx + SlotSize - 11.0f, SlotY + SlotSize - 15.0f, FLinearColor(0.45f, 0.85f, 1.0f), 0.64f, true);
+		}
 
 		// Short name below card
 		DrawShadowedText(bArmed ? TEXT("CASTING") : AbilityHudDescs[i].ShortName, Sx + SlotSize * 0.5f, SlotY + SlotSize + 3.0f, bArmed ? ColGoldBright : ColTextMuted, 0.66f, true);
@@ -1087,15 +1098,29 @@ void AMobaArenaHud::DrawRelicShop(const FPopgunMobaHud& HudData)
 	DrawBoxWithBorder(CloseX, CloseY, 32.0f, 32.0f, ColObsidianDeep, ColGoldOuter, 1.4f);
 	DrawShadowedText(TEXT("X"), CloseX + 16.0f, CloseY + 7.0f, ColTextPrimary, 0.92f, true);
 
-	// 2x2 Grid of Ornate Relic Cards
+	// 2x2 Grid of Ornate Relic Cards (populated strictly from server GameConfig)
 	const float CardW = 278.0f;
 	const float CardH = 116.0f;
 	const float GridX = X + 24.0f;
 	const float GridY = Y + 74.0f;
 
-	for (int32 i = 0; i < 4; ++i)
+	const AMobaArenaGameMode* GM = GetWorld() ? Cast<AMobaArenaGameMode>(GetWorld()->GetAuthGameMode()) : nullptr;
+	if (!GM || !GM->GetServerRules().IsReady())
 	{
-		const FShopItemDesc& Item = ShopItems[i];
+		for (int32 i = 0; i < 4; ++i)
+		{
+			ShopItemRects[i] = FBox2D(ForceInit);
+		}
+		DrawShadowedText(TEXT("Waiting for authoritative server catalog..."), X + W * 0.5f, Y + H * 0.5f, ColTextMuted, 0.92f, true);
+		return;
+	}
+
+	const FMobaServerRules& Rules = GM->GetServerRules();
+	for (int32 i = 0; i < FMobaServerRules::NumItems; ++i)
+	{
+		const FMobaItemRule& Item = Rules.Items[i];
+		const FShopItemStyle& Style = ShopItemStyles[i];
+		const FString StatsText = FMobaServerRules::FormatItemStats(Item);
 		const float Cx = GridX + static_cast<float>(i % 2) * (CardW + 16.0f);
 		const float Cy = GridY + static_cast<float>(i / 2) * (CardH + 14.0f);
 		ShopItemRects[i] = FBox2D(FVector2D(Cx, Cy), FVector2D(Cx + CardW, Cy + CardH));
@@ -1111,7 +1136,7 @@ void AMobaArenaHud::DrawRelicShop(const FPopgunMobaHud& HudData)
 
 		const bool bCanAfford = HudData.Gold >= Item.Cost;
 		const FLinearColor CardFill = bCanAfford ? FLinearColor(0.055f, 0.088f, 0.165f, 0.96f) : FLinearColor(0.035f, 0.048f, 0.088f, 0.92f);
-		const FLinearColor CardBorder = bCanAfford ? Item.Accent : FLinearColor(0.24f, 0.28f, 0.36f, 0.85f);
+		const FLinearColor CardBorder = bCanAfford ? Style.Accent : FLinearColor(0.24f, 0.28f, 0.36f, 0.85f);
 		DrawBoxWithBorder(Cx, Cy, CardW, CardH, CardFill, CardBorder, bCanAfford ? 1.8f : 1.2f);
 
 		// Relic Icon (60x60)
@@ -1122,8 +1147,8 @@ void AMobaArenaHud::DrawRelicShop(const FPopgunMobaHud& HudData)
 		}
 
 		// Name + Key + Stats + Owned Badge
-		DrawShadowedText(FString::Printf(TEXT("[%d] %s"), Item.Id, Item.Name), Cx + 82.0f, Cy + 14.0f, ColTextPrimary, 0.88f, false);
-		DrawShadowedText(Item.Stats, Cx + 82.0f, Cy + 38.0f, Item.Accent, 0.78f, false);
+		DrawShadowedText(FString::Printf(TEXT("[%d] %s"), Item.Id, Style.Name), Cx + 82.0f, Cy + 14.0f, ColTextPrimary, 0.88f, false);
+		DrawShadowedText(StatsText, Cx + 82.0f, Cy + 38.0f, Style.Accent, 0.78f, false);
 
 		if (OwnedCount > 0)
 		{

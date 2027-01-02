@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
-  "source_tree_sha256": "01b32dcb100f92f3ac5844ec6ca247b435e4b144904b3dee216acc17aebe6a3a",
+  "source_tree_sha256": "753a581b0f4ad7b3d2cc82beb25b9bd032b28948ce9e13a8d22c6004777ec8c9",
   "cache_release_tag": "build-cache",
   "assets": {
     "macos": {
-      "name": "rift-of-runes-macos-raw-01b32dcb100f92f3.zip",
-      "sha256": "a4a03b73f42ab9c4e081608ffce72b32333459a9019cff0e002db4ebb7432489"
+      "name": "rift-of-runes-macos-raw-753a581b0f4ad7b3.zip",
+      "sha256": "c65b953762bcde34093ae237480387f45b924088bf4735d4dfc495169b7e756c"
     }
   }
 }

@@ -1,4 +1,4 @@
 SDK_REPO=Open-Makers/popgun-unreal-sdk
-SDK_VERSION=v0.28.1
-SDK_ZIP=popgun-unreal-sdk-v0.28.1.zip
-SDK_SHA256=595c81352fab452366a75bdcf6ba3c836b4d23fde7761dbf0bfda10749458b53
+SDK_VERSION=v0.31.0
+SDK_ZIP=popgun-unreal-sdk-v0.31.0.zip
+SDK_SHA256=bf1e53aa5cf1ac646e3dc35100906ecf01c57a67b197dbe092949dadb5cf50bd
